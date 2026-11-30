@@ -24,7 +24,7 @@ button, select {
   touch-action: manipulation;
 }
 button.on { background: #0a66d8; border-color: #3d8cf0; }
-button:disabled { opacity: .35; }
+button:disabled, select:disabled { opacity: .35; }
 button.shp { padding: 0; width: 36px; font-size: 16px; }
 button.col { padding: 0; width: 36px; position: relative; }
 button.col::after {
@@ -104,6 +104,11 @@ button.col.light.on::after { border: 2px solid #555; }
 #selBar .sg { display: flex; gap: 4px; }
 #selBar button, #selBar select { min-height: 40px; white-space: nowrap; }
 #selInfo { font-size: 12px; color: #9a9aa0; padding: 0 2px; }
+#selLock { display: inline-flex; align-items: center; gap: 2px; min-width: 38px; margin-left: -8px; font-size: 12px; color: #ffa94d; visibility: hidden; }
+#selLock.on { visibility: visible; }
+svg.lk { width: 15px; height: 15px; flex: none; vertical-align: -2px; fill: currentColor; }
+svg.lk path { fill: none; stroke: currentColor; stroke-width: 1.8; }
+#selBar button svg.lk { margin-right: 4px; }
 
 #empty {
   position: absolute; inset: 0; display: flex; flex-direction: column;

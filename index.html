@@ -129,6 +129,8 @@
   <!-- 書き込みを選んでいる間だけ出る操作。選んだものの種類に応じて、使える項目だけを出す -->
   <div id="selBar" hidden>
     <span id="selInfo"></span>
+    <!-- 選んだものがロック中なら鍵を出す（場所は常に空けておき、出たときに帯の並びが動かないようにする） -->
+    <span id="selLock" title="ロック中のものを選んでいます" role="img" aria-label="ロック中"><svg class="lk" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 7V5a3 3 0 0 1 6 0v2"/><rect x="3" y="7" width="10" height="7" rx="1.5"/></svg><b id="selLockN"></b></span>
     <div class="sg" id="sgColor" title="選択したものの色">
       <button class="col" data-scolor="#111111" style="--c:#111111" aria-label="黒"></button>
       <button class="col" data-scolor="#d00000" style="--c:#d00000" aria-label="赤"></button>
@@ -165,6 +167,10 @@
       <option value="3">始点に矢印</option>
       <option value="2">両矢印</option>
     </select>
+    <div class="sg">
+      <button id="bLock" title="選択したものをロックする。ロック中は、動かす・大きさや色を変える・消すなどができなくなる"><svg class="lk" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 7V5a3 3 0 0 1 6 0v2"/><rect x="3" y="7" width="10" height="7" rx="1.5"/></svg>ロック</button>
+      <button id="bUnlock" title="選択したもののロックを外す"><svg class="lk" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 7V4.5a3 3 0 0 1 5.8-1"/><rect x="3" y="7" width="10" height="7" rx="1.5"/></svg>ロック解除</button>
+    </div>
     <div class="sg">
       <button id="bAddSel" title="オンの間は、押したものや囲んだものを選択に足す（選択済みのものを押すと外す）。オンの間は枠の内側を押しても動かさない">追加選択</button>
       <button id="bGroup" title="選択したものを1つのまとまりにする">グループ化</button>

@@ -39,7 +39,8 @@ let S = {
    {t:'i', id, a, x, y, w, h, rot}      画像。a は assets のID。rot は中心まわりの回転（なければ0）
    {t:'G', id, ch:[...], rot}           グループ。ch は中の項目（重なり順）。中の項目はページの座標のまま持ち、
                                         グループを動かすと中の項目の座標を直接書き換える。rot は選択枠の向きにだけ使う
-   旧版のデータの線・面には id がないので、読み込んだときに付ける。項目は確定後に書き換えず、変えるときは複製を作る
+    どの種類にも lk: 1 が付くことがある  ロック。なければ未ロック（旧版のデータにはない）。グループはグループ自身に付ける
+    旧版のデータの線・面には id がないので、読み込んだときに付ける。項目は確定後に書き換えず、変えるときは複製を作る
    （取り消しの履歴が同じ項目を共有しているため）。 */
 let assets = {};             // 画像ID -> dataURL（表示中のPDFの分だけ）
 let docs = [];               // 開いているPDFの一覧 [{id, name, k}]。k はIndexedDBのキーの接頭辞
@@ -139,6 +140,12 @@ function notify(text, level = '', ms = 1500) {
   showToast(text, level);
   if (ms) toastTimer = setTimeout(restToast, ms);
 }
+// ロックで操作が効かなかったことの通知。直後の自動保存の「保存済み」で消えないよう、しばらく出しておく
+let toastKeep = 0;
+function notifyLock(text) {
+  notify(text, 'warn', 2500);
+  toastKeep = Date.now() + 2500;
+}
 // 短い通知のあと: 解決していない異常があればそれを出し、なければ隠す
 function restToast() {
   clearTimeout(toastTimer);
@@ -206,7 +213,8 @@ function save() {
   }).then(() => {
     const wasErr = stat.save === 'error';
     stat.save = dirty ? 'dirty' : 'saved'; stat.saveErr = '';
-    notify(wasErr ? '保存できました' : '保存済み');
+    if (wasErr || Date.now() >= toastKeep) notify(wasErr ? '保存できました' : '保存済み');
+    else syncStatePanel();
     saveAlerted = false;
     return true;
   }, e => {
@@ -771,38 +779,89 @@ function drawOverlay() {
     ctx.fillStyle = '#0a66d81a'; ctx.fill();
     ctx.strokeStyle = '#0a66d8'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]);
   }
+  drawSel(ctx, dpr);
+  drawLocks(ctx, dpr);
+}
+const LOCK_COL = '#b36b00';  // ロック中のものを示す色（枠と鍵の印）
+function drawSel(ctx, dpr) {
   const sg = selGeom();
   const bar = $('selBar');
   if (!sg) return;
+  const free = sg.mv.length > 0;             // 動かせるものがなければ（すべてロック中）、取っ手を出さない
+  const col = free ? '#0a66d8' : LOCK_COL;
+  const itemRect = it => {
+    const b = bboxAll(it);
+    return [sg.t.ox + b[0] * sg.t.k, sg.t.oy + b[1] * sg.t.k, (b[2] - b[0]) * sg.t.k, (b[3] - b[1]) * sg.t.k];
+  };
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.strokeStyle = '#0a66d8'; ctx.fillStyle = '#0a66d8'; ctx.lineWidth = 2;
+  if (sg.items.length > 1) {                 // 複数のときは、どれが選ばれているかを薄い枠で示す
+    ctx.lineWidth = 1;
+    for (const it of sg.items) {
+      ctx.strokeStyle = isLocked(it) ? LOCK_COL : '#0a66d880';
+      ctx.strokeRect(...itemRect(it));
+    }
+  }
+  ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 2;
   const dot = (p, r) => { ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.fill(); };
   if (sg.ends) {                             // 直線1本: 両端の取っ手で向きと長さを変える
     ctx.setLineDash([6, 4]);
     ctx.beginPath(); ctx.moveTo(...sg.ends[0]); ctx.lineTo(...sg.ends[1]); ctx.stroke();
     ctx.setLineDash([]);
-    sg.ends.forEach(p => dot(p, 9));
+    if (free) sg.ends.forEach(p => dot(p, 9));
   } else {
-    if (sg.items.length > 1) {               // 複数のときは、どれが選ばれているかを薄い枠で示す
-      ctx.strokeStyle = '#0a66d880'; ctx.lineWidth = 1;
-      for (const it of sg.items) {
-        const b = bboxAll(it);
-        ctx.strokeRect(sg.t.ox + b[0] * sg.t.k, sg.t.oy + b[1] * sg.t.k, (b[2] - b[0]) * sg.t.k, (b[3] - b[1]) * sg.t.k);
-      }
-      ctx.strokeStyle = '#0a66d8'; ctx.lineWidth = 2;
-    }
     ctx.setLineDash(sg.group ? [2, 3] : [6, 4]);
     ctx.beginPath(); sg.corners.forEach(p => ctx.lineTo(p[0], p[1])); ctx.closePath(); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.beginPath(); ctx.moveTo(...sg.topMid); ctx.lineTo(...sg.rot); ctx.stroke();
-    dot(sg.corners[2], 9);                   // 右下: 大きさ
-    dot(sg.rot, 9);                          // 上: 回転
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(sg.rot[0], sg.rot[1], 4.5, -Math.PI * 0.9, Math.PI * 0.5); ctx.stroke();
+    if (free) {
+      ctx.beginPath(); ctx.moveTo(...sg.topMid); ctx.lineTo(...sg.rot); ctx.stroke();
+      dot(sg.corners[2], 9);                 // 右下: 大きさ
+      dot(sg.rot, 9);                        // 上: 回転
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(sg.rot[0], sg.rot[1], 4.5, -Math.PI * 0.9, Math.PI * 0.5); ctx.stroke();
+    }
   }
   // 選択したものが画面の下のほうにあるときは、操作の帯を上に出して隠さないようにする
   const ys = sg.ends ? sg.ends.map(p => p[1]) : sg.corners.map(p => p[1]);
+  for (const it of sg.items) if (free && isLocked(it)) { const q = itemRect(it); ys.push(q[1], q[1] + q[3]); }   // 枠に入らないロック中のもの
   bar.classList.toggle('top', Math.max(...ys) > stageH - bar.offsetHeight - 30 && Math.min(...ys) > bar.offsetHeight + 30);
+}
+
+/* ロック中のものに付ける鍵の印。選択と消しゴムの間だけ、画面の前面（overlay）に描く。書き込みのキャンバスにも
+   書き出すPDFにも入らない。手書きの文字は1画ごとに別の項目なので、近くに固まる印は1つにまとめる。
+   印は項目の左上に置き、項目がはみ出すほど拡大しているときは見えている範囲の中に置く。 */
+const LOCK_PX = 9;           // 鍵の印の半径（画面上のピクセル）
+function drawLocks(ctx, dpr) {
+  if (S.tool !== 'select' && S.tool !== 'eraser') return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const picked = new Set(selItems()), cell = LOCK_PX * 2 + 6, used = new Set();
+  for (const sh of sheets) {
+    const locked = (S.annots[sh.page] || []).filter(isLocked);
+    if (!locked.length) continue;
+    const t = sheetXform(sh);
+    // 選択中のものを先に置き、まとめられて消えないようにする
+    for (const it of [...locked.filter(i => picked.has(i)), ...locked.filter(i => !picked.has(i))]) {
+      const b = bboxAll(it), r = LOCK_PX + 1;
+      const x0 = t.ox + b[0] * t.k, y0 = t.oy + b[1] * t.k, x1 = t.ox + b[2] * t.k, y1 = t.oy + b[3] * t.k;
+      if (x1 < 0 || y1 < 0 || x0 > stageW || y0 > stageH) continue;
+      const x = clamp(x0, r, stageW - r), y = clamp(y0, r, stageH - r), cx = Math.floor(x / cell), cy = Math.floor(y / cell);
+      let near = false;
+      for (let i = -1; i <= 1 && !near; i++) for (let j = -1; j <= 1 && !near; j++) near = used.has((cx + i) + ',' + (cy + j));
+      if (near) continue;
+      used.add(cx + ',' + cy);
+      drawLockMark(ctx, x, y, picked.has(it));
+    }
+  }
+}
+function drawLockMark(ctx, x, y, strong) {
+  ctx.save();
+  ctx.globalAlpha = strong ? 1 : 0.85;
+  ctx.beginPath(); ctx.arc(x, y, LOCK_PX, 0, Math.PI * 2);
+  ctx.fillStyle = strong ? LOCK_COL : '#fff'; ctx.fill();
+  ctx.strokeStyle = strong ? '#fff' : LOCK_COL; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.strokeStyle = ctx.fillStyle = strong ? '#fff' : LOCK_COL;
+  ctx.fillRect(x - 4, y - 0.5, 8, 5.5);
+  ctx.beginPath(); ctx.moveTo(x - 2.5, y); ctx.lineTo(x - 2.5, y - 2.5); ctx.arc(x, y - 2.5, 2.5, Math.PI, 0); ctx.lineTo(x + 2.5, y); ctx.stroke();
+  ctx.restore();
 }
 
 /* ---------- 取り消し ---------- */
@@ -1055,24 +1114,26 @@ function hitItem(a, x, y, tol) {
   return (filled(a) && inPoly(q, x, y)) || cutPoly(q, x, y, x, y, tol + a.w / 2) !== null;
 }
 // 消しゴムの通り道にかかった部分を項目の並び arr から消す。変わらなければ null、変われば新しい並びを返す。
-// グループの中の線や図形も消す（中が空になったグループはなくなる）。画像は消しゴムでは消さない
+// グループの中の線や図形も消す（中が空になったグループはなくなる）。画像は消しゴムでは消さない。ロック中のものは一切変えない
+const eraseParts = (it, ax, ay, x, y, rad) => {   // 1つの項目に当てた結果の線・面の並び。当たっていなければ null
+  const area = it.t === 'f' || filled(it);   // 塗った面は面として削る。線と輪郭は線として切る
+  const R = area ? rad : rad + it.w / 2, b = boxOf(it);
+  if (b[0] > Math.max(ax, x) + R || b[2] < Math.min(ax, x) - R || b[1] > Math.max(ay, y) + R || b[3] < Math.min(ay, y) - R) return null;
+  const parts = area ? cutFill(it, ax, ay, x, y, R) : cutPoly(flatten(it), ax, ay, x, y, R);
+  return parts && (area ? parts : parts.map(q => ({ t: 's', id: uid(), c: it.c, w: it.w, a: it.a || 1, l: 1, p: q.map(r2) })));
+};
+// 消しゴムがロック中のもの（画像以外）に触れたか
+const eraseHitsLocked = (arr, ...a) => arr.some(it => isLocked(it) && leaves([it]).some(c => c.t !== 'i' && eraseParts(c, ...a)));
 function eraseList(arr, ax, ay, x, y, rad) {
-  const x0 = Math.min(ax, x), x1 = Math.max(ax, x), y0 = Math.min(ay, y), y1 = Math.max(ay, y);
   let out = null;
   for (let i = 0; i < arr.length; i++) {
     const it = arr[i];
     let rep = null;                          // この項目と置き換える項目の並び
+    if (isLocked(it)) { if (out) out.push(it); continue; }
     if (it.t === 'G') {
       const ch = eraseList(it.ch, ax, ay, x, y, rad);
       if (ch) rep = ch.length ? [{ ...it, ch }] : [];
-    } else if (it.t !== 'i') {
-      const area = it.t === 'f' || filled(it);   // 塗った面は面として削る。線と輪郭は線として切る
-      const R = area ? rad : rad + it.w / 2, b = boxOf(it);
-      if (b[0] <= x1 + R && b[2] >= x0 - R && b[1] <= y1 + R && b[3] >= y0 - R) {
-        const parts = area ? cutFill(it, ax, ay, x, y, R) : cutPoly(flatten(it), ax, ay, x, y, R);
-        if (parts) rep = area ? parts : parts.map(q => ({ t: 's', id: uid(), c: it.c, w: it.w, a: it.a || 1, l: 1, p: q.map(r2) }));
-      }
-    }
+    } else if (it.t !== 'i') rep = eraseParts(it, ax, ay, x, y, rad);
     if (!rep) { if (out) out.push(it); continue; }
     if (!out) out = arr.slice(0, i);
     out.push(...rep);
@@ -1086,7 +1147,9 @@ function eraseTo(g, x, y) {
   queueOverlay();
   const page = g.sh.page, arr = S.annots[page];
   if (!arr) return;
-  const out = eraseList(arr, ax, ay, x, y, ERASER_PX[S.width] / g.k);
+  const rad = ERASER_PX[S.width] / g.k;
+  if (!g.lockTold && eraseHitsLocked(arr, ax, ay, x, y, rad)) { g.lockTold = true; notifyLock('ロック中は消せません'); }
+  const out = eraseList(arr, ax, ay, x, y, rad);
   if (!out) return;
   if (!g.pushed) { pushUndo(page); g.pushed = true; }      // 1回のなぞりを1回の「取り消す」で戻せるようにする
   S.annots[page] = out;
@@ -1096,7 +1159,20 @@ function eraseTo(g, x, y) {
 /* ---------- 選択と変形 ----------
    選択は1つのページの中の項目の集まり sel = {page, ids, rot}。rot は選択枠の向き（1つだけ選んだときはその項目の回転）。
    移動・拡大縮小・回転は、1つでも複数でもグループでも xformItem（相似変換）で行う。コピーの位置合わせも同じ関数を使う。
-   変形の途中は、動かし始めたときの項目（g.orig）から毎回計算し直すので、丸めの誤差がたまらない。 */
+   変形の途中は、動かし始めたときの項目（g.orig）から毎回計算し直すので、丸めの誤差がたまらない。
+   ロック中のものも（解除するために）選べるが、変形・編集の対象にはしない。未ロックのものと一緒に選んだときは、
+   枠と取っ手は未ロックのものだけに付き、操作も未ロックのものだけに効く。
+   ロックは画面の部品ではなく、並びを書き換える関数で守る: selEdit（削除・属性・重なり順・グループ）、
+   replaceItems と moveSelToSheet（移動・拡大縮小・回転）、eraseList（消しゴム）。 */
+// ロック中か。グループは、中に1つでもロック中のものがあれば全体をロック中とみなす
+const isLocked = it => !!it.lk || (it.t === 'G' && it.ch.some(isLocked));
+const isFree = it => !isLocked(it);
+function unlocked(it) {                      // ロックを外した複製（グループは中まで）
+  const o = { ...it };
+  delete o.lk;
+  if (o.t === 'G') o.ch = o.ch.map(unlocked);
+  return o;
+}
 const HANDLE_PX = 24;        // 取っ手の当たりの半径（画面上のピクセル）
 const ROT_STEM_PX = 30;      // 回転の取っ手を枠の上辺からどれだけ離すか（画面上のピクセル）
 
@@ -1227,8 +1303,11 @@ function selItems() {
   const ids = new Set(sel.ids);
   return (S.annots[sel.page] || []).filter(i => ids.has(i.id));
 }
+// 枠を付ける項目: 未ロックのもの。すべてロック中なら全部
+const frameItems = items => { const mv = items.filter(isFree); return mv.length ? mv : items; };
 function setSel(page, items) {
-  sel = items.length ? { page, ids: items.map(i => i.id), rot: items.length === 1 && !isLine(items[0]) ? items[0].rot || 0 : 0 } : null;
+  const fr = frameItems(items);
+  sel = items.length ? { page, ids: items.map(i => i.id), rot: fr.length === 1 && !isLine(fr[0]) ? fr[0].rot || 0 : 0 } : null;
 }
 // 選択枠: 向き a で見たときの外接長方形 {cx, cy, w, h, rot}
 let frameMemo = null;
@@ -1258,15 +1337,15 @@ function selGeom() {
   if (!items.length) return null;
   const sh = sheets.find(s => s.page === sel.page), t = sheetXform(sh);
   const P = p => [t.ox + p[0] * t.k, t.oy + p[1] * t.k];
-  const r = { items, sh, t };
-  if (items.length === 1 && isLine(items[0])) {
-    const it = items[0];
+  const fr = frameItems(items), r = { items, mv: items.filter(isFree), sh, t };   // mv: 動かせるもの（未ロック）
+  if (fr.length === 1 && isLine(fr[0])) {
+    const it = fr[0];
     r.ends = [P([it.x0, it.y0]), P([it.x1, it.y1])];
     return r;
   }
-  const f = selFrame(items, sel.rot || 0), pad = 6 / t.k, hw = f.w / 2 + pad, hh = f.h / 2 + pad;
+  const f = selFrame(fr, sel.rot || 0), pad = 6 / t.k, hw = f.w / 2 + pad, hh = f.h / 2 + pad;
   Object.assign(r, {
-    f, hw, hh, group: items.length === 1 && items[0].t === 'G',
+    f, hw, hh, group: fr.length === 1 && fr[0].t === 'G',
     corners: [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([a, b]) => P(frameP(f, a, b))),
     topMid: P(frameP(f, 0, -hh)),
     rot: P(frameP(f, 0, -hh - ROT_STEM_PX / t.k)),
@@ -1276,17 +1355,17 @@ function selGeom() {
 // 押した位置が選択中のものの取っ手・枠の内側なら、その操作を返す
 function selHandleAt(e) {
   const sg = selGeom();
-  if (!sg) return null;
+  if (!sg || !sg.mv.length) return null;
   const sr = stage.getBoundingClientRect(), x = e.clientX - sr.left, y = e.clientY - sr.top;
   const near = p => Math.hypot(p[0] - x, p[1] - y) < HANDLE_PX;
   const px = (x - sg.t.ox) / sg.t.k, py = (y - sg.t.oy) / sg.t.k;
   if (sg.ends) {
     if (near(sg.ends[1])) return { sg, mode: 'end1' };
     if (near(sg.ends[0])) return { sg, mode: 'end0' };
-    return hitItem(sg.items[0], px, py, 14 / sg.t.k) ? { sg, mode: 'move' } : null;
+    return hitItem(sg.mv[0], px, py, 14 / sg.t.k) ? { sg, mode: 'move' } : null;
   }
   if (near(sg.rot)) return { sg, mode: 'rot' };
-  if (near(sg.corners[2])) return { sg, mode: sg.items.length === 1 && boxItem(sg.items[0]) ? 'resize' : 'scale' };
+  if (near(sg.corners[2])) return { sg, mode: sg.mv.length === 1 && boxItem(sg.mv[0]) ? 'resize' : 'scale' };
   const f = sg.f, [u, v] = rotP(px, py, f.cx, f.cy, -f.rot);
   return Math.abs(u - f.cx) <= sg.hw && Math.abs(v - f.cy) <= sg.hh ? { sg, mode: 'move' } : null;
 }
@@ -1294,6 +1373,8 @@ function selHandleAt(e) {
 /* 選択の道具での操作:
    選択中のものの取っ手 → 回転・拡大縮小（直線は両端）。選択枠の内側 → まとめて移動。
    何かに触れた → それだけを選んで移動。何もないところ → なぞった範囲（長方形または投げ縄）で選ぶ
+   ロック中のものに触れた → それだけを選ぶ。動かないので、そのままなぞれば何もないところと同じく範囲で選ぶ
+   （ロックした大きな画像の上の書き込みも囲める）
    追加選択がオンの間は、取っ手は同じように使えるが、枠の内側を押しても移動せず、
    触れたものを選択に足す（選択済みなら外す）。なぞった範囲で選んだものも選択に足す */
 function startSelect(e, isTouch) {
@@ -1301,7 +1382,7 @@ function startSelect(e, isTouch) {
   const hd = selHandleAt(e);
   if (hd && !(addMode && hd.mode === 'move')) {
     const sh = hd.sg.sh, r = sh.el.getBoundingClientRect();
-    g = { ...base, sh, r, k: r.width / sh.W, mode: hd.mode, orig: hd.sg.items, f0: hd.sg.f };
+    g = { ...base, sh, r, k: r.width / sh.W, mode: hd.mode, orig: hd.sg.mv, f0: hd.sg.f };
     [g.x0, g.y0] = pt(g, e);
     return;
   }
@@ -1316,34 +1397,38 @@ function startSelect(e, isTouch) {
     if (ids.has(it.id)) ids.delete(it.id); else ids.add(it.id);
     setSel(h.sh.page, arr.filter(i => ids.has(i.id)));
     g = null;
-  } else if (it) {
+  } else if (it && isFree(it)) {
     setSel(h.sh.page, [it]);
     Object.assign(g, { mode: 'move', orig: [it] });
   } else {
-    if (!addMode) sel = null;
-    Object.assign(g, { mode: 'region', lasso: S.selMode === 'lasso', pts: [r2(h.x), r2(h.y)] });
+    if (it) setSel(h.sh.page, [it]);
+    else if (!addMode) sel = null;
+    Object.assign(g, { mode: 'region', tap: it, lasso: S.selMode === 'lasso', pts: [r2(h.x), r2(h.y)] });
   }
   syncUI(); drawOverlay();
 }
 function replaceItems(page, next) {
   const m = new Map(next.map(i => [i.id, i]));
-  S.annots[page] = (S.annots[page] || []).map(i => m.get(i.id) || i);
+  S.annots[page] = (S.annots[page] || []).map(i => isFree(i) && m.get(i.id) || i);
 }
 // 移動中の選択を見開きの隣のページへ移す。画面上の位置が変わらないように座標を付け替える
 function moveSelToSheet(nsh) {
+  // 移すのは動かしているものだけ。一緒に選んでいたロック中のものは元のページに残る（選択からは外れる）
+  const ids = new Set(g.orig.map(i => i.id)), arr = S.annots[g.sh.page] || [];
+  const goes = a => ids.has(a.id) && isFree(a), moved = arr.filter(goes);
+  if (!moved.length) return;
   const osh = g.sh, ro = osh.el.getBoundingClientRect(), rn = nsh.el.getBoundingClientRect(), k = rn.width / nsh.W;
   const dx = (ro.left - rn.left) / k, dy = (ro.top - rn.top) / k + osh.m - nsh.m;
   const top = undo[undo.length - 1];
   if (top.page !== nsh.page && !(top.also || []).some(e => e.page === nsh.page)) {   // 移る先のページも同じ1回の取り消しで戻す
     (top.also = top.also || []).push({ page: nsh.page, items: (S.annots[nsh.page] || []).slice() });
   }
-  const ids = new Set(sel.ids), arr = S.annots[osh.page];
-  S.annots[osh.page] = arr.filter(a => !ids.has(a.id));
-  S.annots[nsh.page] = [...(S.annots[nsh.page] || []), ...arr.filter(a => ids.has(a.id))];
+  S.annots[osh.page] = arr.filter(a => !goes(a));
+  S.annots[nsh.page] = [...(S.annots[nsh.page] || []), ...moved];
   g.orig = g.orig.map(o => xformItem(o, moveT(dx, dy)));
   g.x0 += dx; g.y0 += dy;
   g.sh = nsh; g.k = k; g.r = rn;
-  sel.page = nsh.page;
+  sel.page = nsh.page; sel.ids = moved.map(i => i.id);
   drawAnn(osh);
 }
 function selDrag(e) {
@@ -1397,7 +1482,8 @@ function finishSelect() {
     const pb = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
     const big = (pb[2] - pb[0]) * g.k >= 4 || (pb[3] - pb[1]) * g.k >= 4;    // 小さすぎる範囲はただのタップとみなす
     const arr = S.annots[page] || [], hits = big ? arr.filter(it => regionHit(it, poly, pb)) : [];
-    if (!addMode) setSel(page, hits);
+    if (!big && g.tap) { /* ロック中のものを押しただけ: 押したときに選んである */ }
+    else if (!addMode) setSel(page, hits);
     else if (hits.length) {                  // 追加選択: 囲んだものを今の選択に足す（何も囲まなければ選択はそのまま）
       const ids = new Set([...(sel && sel.page === page ? sel.ids : []), ...hits.map(i => i.id)]);
       setSel(page, arr.filter(i => ids.has(i.id)));
@@ -1592,12 +1678,15 @@ async function pasteFromClipboard() {
   alert(NOTHING_TO_PASTE);
 }
 /* ---------- 選択したものへの操作 ---------- */
-// 選択中のページの並びを fn(arr, ids, items) で作り直す。fn が null を返したら何もしない（履歴にも積まない）
+// 選択中のページの並びを fn(arr, ids, items) で作り直す。fn が null を返したら何もしない（履歴にも積まない）。
+// ids と items には未ロックのものだけを渡すので、fn はロック中のものを変えられない（locked がロック中のもの）。
 function selEdit(fn) {
-  const items = selItems();
-  if (!items.length) return;
-  const page = sel.page, arr = S.annots[page], ids = new Set(sel.ids);
-  const next = fn(arr, ids, items);
+  const all = selItems(), items = all.filter(isFree), locked = all.filter(isLocked);
+  if (!all.length) return;
+  if (!items.length) { notifyLock('ロック中は変更できません'); return; }
+  const page = sel.page, arr = S.annots[page], ids = new Set(items.map(i => i.id));
+  const next = fn(arr, ids, items, locked);
+  if (locked.length) notifyLock(`ロック中の${locked.length}個は変更なし`);
   if (!next) return;
   pushUndo(page);
   S.annots[page] = next;
@@ -1616,7 +1705,21 @@ function reorderSel(front) {
   });
 }
 function deleteSel() {
-  selEdit((arr, ids) => { sel = null; return arr.filter(i => !ids.has(i.id)); });
+  selEdit((arr, ids, items, locked) => { setSel(sel.page, locked); return arr.filter(i => !ids.has(i.id)); });   // ロック中で残ったものは選んだままにする
+}
+// 選択したものをまとめてロックする、またはロックを外す。1回の「取り消す」で戻せる
+function lockSel(on) {
+  const items = selItems();
+  if (!items.length) return;
+  if (g && g.tool === 'select') g = null;    // 動かしている途中なら、そこで終える
+  const target = items.filter(i => isLocked(i) !== on), ids = new Set(target.map(i => i.id));
+  if (!target.length) return;
+  const page = sel.page, mixed = items.some(isLocked) && items.some(isFree);
+  pushUndo(page);
+  S.annots[page] = S.annots[page].map(i => !ids.has(i.id) ? i : on ? { ...i, lk: 1 } : unlocked(i));
+  if (mixed) setSel(page, selItems());       // 枠を付ける項目が変わるので、枠の向きを決め直す
+  notify((on ? 'ロックしました' : 'ロック解除') + (target.length > 1 ? `（${target.length}個）` : ''));
+  drawOverlay(); syncUI(); touch();
 }
 // グループは、選んだもののうち一番手前のものの位置に入る
 function groupSel() {
@@ -1680,6 +1783,7 @@ function setSelAttr(key, v) {
    貼った画像は貼り先のPDFの画像として保存される。
    位置: 座標はページ左上を原点とするPDFポイント（1pt = 1/72インチ）なので、大きさは変えずに実寸のまま、
    元と同じ位置に貼る。元と同じページに貼るときだけ、重ならないように右下へ少しずつずらす。
+   ロック中のものもコピーできるが、貼ったものは未ロックになる（貼ったあとに位置を直せるように）。
    貼り先のページが小さくてはみ出すときは、ページ（表示中の枠外領域を含む）の内側に収まるよう平行に移す。 */
 let clip = null;             // {items, assets, doc, page, n, tag}
 const CLIP_TAG = 'daihon-note-copy:';
@@ -1702,7 +1806,7 @@ function pasteClip() {
   const sh = (sel && sheets.find(s => s.page === sel.page)) || (same && sheets.find(s => s.page === clip.page))
     || sheets.find(s => s.page % 2 === clip.page % 2) || sheets[0];
   const reid = it => { const o = { ...it, id: uid() }; if (o.t === 'G') o.ch = o.ch.map(reid); return o; };
-  let items = JSON.parse(JSON.stringify(clip.items)).map(reid);
+  let items = JSON.parse(JSON.stringify(clip.items)).map(unlocked).map(reid);
   let dx = 0, dy = 0;
   if (same && sh.page === clip.page) { clip.n++; dx = dy = 12 * clip.n; }
   const b = unionBox(items), y0 = -sh.m, y1 = sh.H + sh.m;
@@ -1865,20 +1969,32 @@ function syncSelBar() {
   $('bAddSel').classList.toggle('on', addMode);
   if (!items.length) return;
   const one = items.length === 1 && items[0];
+  const free = items.filter(isFree), nLock = items.length - free.length;
   $('selInfo').textContent = one ? { s: '手書き', g: isLine(one) ? '直線' : '図形', f: '塗り', i: '画像', G: 'グループ' }[one.t] : `${items.length}個`;
-  const lv = leaves(items);
-  const vals = key => new Set(lv.filter(ATTR_OK[key]).map(i => attrVal(i, key)));
+  $('selLock').classList.toggle('on', nLock > 0);
+  $('selLockN').textContent = nLock && !one ? nLock : '';
+  // ロック中は、使えない操作を隠さずに無効にする。帯の並びが動くと、続けて押したときに別のボタンを押してしまうため。
+  // 値は未ロックのもの（変更の対象になるもの）から、なければロック中のものから表示する
+  const lv = leaves(items), lvFree = leaves(free);
+  const can = key => lvFree.some(ATTR_OK[key]);
+  const vals = key => new Set((can(key) ? lvFree : lv).filter(ATTR_OK[key]).map(i => attrVal(i, key)));
   const vc = vals('c'), vw = vals('w');
   $('sgColor').hidden = !vc.size; $('sgWidth').hidden = !vw.size;
+  bar.querySelectorAll('[data-scolor]').forEach(b => { b.disabled = !can('c'); });
+  bar.querySelectorAll('[data-swidth]').forEach(b => { b.disabled = !can('w'); });
   bar.querySelectorAll('[data-scolor]').forEach(b => b.classList.toggle('on', vc.size === 1 && vc.has(b.dataset.scolor)));
   bar.querySelectorAll('[data-swidth]').forEach(b => b.classList.toggle('on', vw.size === 1 && vw.has(b.dataset.swidth)));
   for (const [id, key] of [['sSelAlpha', 'a'], ['sSelFill', 'f'], ['sSelArrow', 'ar']]) {
     const el = $(id), v = [...vals(key)];
-    el.hidden = !v.length;
+    el.hidden = !v.length; el.disabled = !can(key);
     el.value = v.length === 1 && [...el.options].some(o => o.value === v[0]) ? v[0] : '';
   }
   $('bGroup').hidden = items.length < 2;
   $('bUngroup').hidden = !items.some(i => i.t === 'G');
+  $('bGroup').disabled = free.length < 2;
+  $('bUngroup').disabled = !free.some(i => i.t === 'G');
+  for (const id of ['bFront', 'bBack', 'bDelete']) $(id).disabled = !free.length;
+  $('bLock').disabled = !free.length; $('bUnlock').disabled = !nLock;
 }
 let docsSig = null;
 function syncDocs() {                        // 開いているPDFの一覧（プルダウン）
@@ -1929,6 +2045,8 @@ $('bAddSel').onclick = () => { addMode = !addMode; syncUI(); };
 $('bGroup').onclick = groupSel;
 $('bUngroup').onclick = ungroupSel;
 $('bCopy').onclick = copySel;
+$('bLock').onclick = () => lockSel(true);
+$('bUnlock').onclick = () => lockSel(false);
 $('sArrow').onchange = e => setOpt(() => { S.arrow = +e.target.value; });
 document.querySelectorAll('[data-scolor]').forEach(b => b.onclick = () => setSelAttr('c', b.dataset.scolor));
 document.querySelectorAll('[data-swidth]').forEach(b => b.onclick = () => setSelAttr('w', b.dataset.swidth));
