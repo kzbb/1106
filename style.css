@@ -28,7 +28,8 @@ button:disabled, select:disabled { opacity: .35; }
 button.shp { padding: 0; width: 36px; font-size: 16px; }
 button.col { padding: 0; width: 36px; position: relative; }
 button.col::after {
-  content: ""; position: absolute; inset: 7px; border-radius: 50%;
+  content: ""; position: absolute; inset: 0; margin: auto;      /* ボタンの縦横比によらず正円にする */
+  box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%;
   background: var(--c); border: 1px solid #fff8;
 }
 button.col.on { background: #eee; border-color: #fff; }
