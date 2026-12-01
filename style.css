@@ -1,8 +1,9 @@
 * { box-sizing: border-box; }
+:root { --sat: env(safe-area-inset-top, 0px); --bar-top: 0px; }   /* --sat は app.js が読む。--bar-top は app.js が決める */
 [hidden] { display: none !important; }
 html, body {
   margin: 0; height: 100%; overflow: hidden;
-  background: #2b2b2e; color: #eee;
+  background: #1c1c1e; color: #eee;      /* ツールバーと同じ色。iPadOS はこの色でステータスバーの後ろを塗る */
   font: 14px/1.3 -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
   -webkit-user-select: none; user-select: none;
   -webkit-touch-callout: none;
@@ -10,11 +11,16 @@ html, body {
 }
 body { display: flex; flex-direction: column; height: 100dvh; }
 
+/* position は sticky のままにすること。iPadOS 26 以降は、画面の上端に固定（fixed / sticky）された幅いっぱいの
+   不透明な要素があると、その背景色でステータスバーの帯を塗る。relative だとぼかしの帯がツールバーに重なる。
+   z-index は、sticky が重なりの単位を作るため、中の #menu を #stage より手前に出すのに要る */
 #bar {
-  position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
-  padding: 6px 8px; padding-top: max(6px, env(safe-area-inset-top));
+  position: sticky; top: 0; z-index: 5; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  padding: 6px 8px; padding-top: max(6px, var(--sat), var(--bar-top));
   background: #1c1c1e; border-bottom: 1px solid #000;
 }
+/* ウィンドウ表示のとき、左上に重なる閉じる・しまう・拡大のボタンの場所を空ける（1段目だけ。縦の余白は増やさない） */
+.winctl #bar::before { content: ""; flex: none; width: 60px; height: 36px; }
 .grp { display: flex; align-items: center; gap: 4px; }
 .grp.nav { margin-left: auto; }
 button, select {
@@ -79,7 +85,7 @@ button.col.light.on::after { border: 2px solid #555; }
 
 #stage {
   position: relative; flex: 1; min-height: 0; overflow: hidden;
-  touch-action: none;
+  background: #2b2b2e; touch-action: none;
 }
 #world {
   position: absolute; left: 0; top: 0; transform-origin: 0 0;

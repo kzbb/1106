@@ -743,7 +743,7 @@ function sheetXform(sh) {
 }
 function sizeOverlay() {
   const dpr = devicePixelRatio || 1;
-  stageW = stage.clientWidth; stageH = stage.clientHeight;
+  stageW = stage.clientWidth; stageH = stage.clientHeight; stageD = dpr;
   overlay.width = Math.round(stage.clientWidth * dpr);
   overlay.height = Math.round(stage.clientHeight * dpr);
 }
@@ -900,6 +900,11 @@ function locate(e) {
     }
   }
   return null;
+}
+// 操作の途中で表示の大きさが変わっても、描く位置がずれないように測り直す
+function remeasure() {
+  if (!g || !g.sh || !sheets.includes(g.sh)) return;
+  g.r = g.sh.el.getBoundingClientRect(); g.k = g.r.width / g.sh.W;
 }
 const pt = (g, e) => [(e.clientX - g.r.left) / g.k, (e.clientY - g.r.top) / g.k - g.sh.m];
 
@@ -2024,12 +2029,15 @@ $('bImport').onclick = () => { closeMenu(); $('fData').click(); };
 
 // メニュー（表示の設定など、たまにしか使わないもの）。外側を押すと閉じる
 function closeMenu() { $('menu').hidden = true; $('bMenu').classList.remove('on'); }
-$('bMenu').onclick = () => {
+function placeMenu() {
   const m = $('menu'), b = $('bMenu');
-  if (!m.hidden) return closeMenu();
-  m.hidden = false; b.classList.add('on');
   m.style.top = b.offsetTop + b.offsetHeight + 6 + 'px';
   m.style.left = Math.max(8, Math.min(b.offsetLeft, $('bar').clientWidth - m.offsetWidth - 8)) + 'px';
+}
+$('bMenu').onclick = () => {
+  if (!$('menu').hidden) return closeMenu();
+  $('menu').hidden = false; $('bMenu').classList.add('on');
+  placeMenu();
 };
 $('menu').addEventListener('click', e => { if (e.target.closest('.mclose')) closeMenu(); });   // PDFの操作は押したら閉じる
 document.addEventListener('pointerdown', e => {
@@ -2125,19 +2133,43 @@ stage.addEventListener('drop', e => {
   if (!f) return;
   if (f.type.startsWith('image/')) addImage(f); else pickPdfs([f]);
 });
-// 画面の回転やウィンドウの変更のほか、ツールバーの段数が変わって表示領域の高さが変わったときも合わせ直す
-let resizeTimer = 0, stageW = 0, stageH = 0;
-function onResize() {
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => {
-    if (stage.clientWidth === stageW && stage.clientHeight === stageH) return;
-    sizeOverlay();
-    if (!pdf) return;
-    fit(); clampView(); applyView(); renderAll();
-  }, 100);
+// iPadのホーム画面から起動したとき、OSの表示がツールバーに重なる場合を見分ける。WebKitには、ウィンドウの
+// 操作ボタンの有無や大きさを知らせる仕組みがない（ウィンドウ表示でも safe-area-inset-* は 0）ので、画面と
+// 表示領域の大きさを比べて決める。Safariのタブ、iPhone、パソコンでは何もしない。
+//   winctl      ウィンドウ表示。左上の操作ボタンの場所を空ける
+//   --bar-top   全画面なのに表示領域がステータスバーの下まで広がり、しかも余白が 0 と知らされるときだけ空ける高さ
+const STATUS_BAR = 60, STATUS_BAR_MIN = 32;       // 全画面で、表示領域が画面より低くてよい上限 / 空ける高さ
+function syncWindowUI() {
+  const root = document.documentElement;
+  const s = Math.min(screen.width, screen.height), l = Math.max(screen.width, screen.height);
+  let win = false, under = false;
+  if (navigator.standalone === true && navigator.maxTouchPoints > 1 && s >= 700) {
+    // 画面の向きと screen.width / height の対応は環境で違うので、縦横の両方と比べる
+    const rest = [[s, l], [l, s]].filter(([w]) => Math.abs(innerWidth - w) <= 2).map(([, h]) => h - innerHeight).find(d => d >= -2 && d <= STATUS_BAR);
+    win = rest === undefined;
+    under = !win && rest < 16 && !(parseFloat(getComputedStyle(root).getPropertyValue('--sat')) > 0);
+  }
+  root.classList.toggle('winctl', win);
+  root.style.setProperty('--bar-top', under ? STATUS_BAR_MIN + 'px' : '0px');
 }
-addEventListener('resize', onResize);
+// 画面の回転やウィンドウの変更のほか、ツールバーの段数が変わって表示領域の高さが変わったときも合わせ直す。
+// 位置と大きさはすぐに合わせ、時間のかかる高解像度の描き直しは変化が止まってから行う
+let resizeTimer = 0, stageW = 0, stageH = 0, stageD = 0;
+function onResize() {
+  syncWindowUI();
+  if (!$('menu').hidden) placeMenu();
+  const dpr = devicePixelRatio || 1;              // 外部ディスプレイへ移すと、大きさが同じでも変わることがある
+  if (stage.clientWidth === stageW && stage.clientHeight === stageH && dpr === stageD) return;
+  sizeOverlay();
+  if (!pdf) { drawOverlay(); return; }
+  fit(); clampView(); applyView(); remeasure();
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (pdf) renderAll(); }, 100);
+}
+for (const t of ['resize', 'orientationchange', 'pageshow', 'focus']) addEventListener(t, onResize);
+document.addEventListener('visibilitychange', onResize);
 if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
+syncWindowUI();
 
 /* ---------- オフライン対応 (Service Worker) ---------- */
 // アプリ一式を端末に保存し、オフラインでも起動できるようにする。新しい版は自動では切り替えず、

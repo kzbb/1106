@@ -5,7 +5,7 @@
    を実行すること（VERSION が変わらないと利用者の端末は更新されない）。 */
 
 // @@BUILD_START
-const VERSION = '8e41bd2cab74';
+const VERSION = '9e2d70cec56b';
 const FILES = [
   "./",
   "app.js",
