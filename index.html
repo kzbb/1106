@@ -16,7 +16,7 @@
 <div id="bar">
   <!-- メニューと、開いているPDFの切り替え -->
   <div class="grp">
-    <button id="bMenu" title="PDFを開く・閉じる・書き出し、表示の設定、指で描く、作業データの読み込み">メニュー</button>
+    <button id="bMenu" title="PDFを開く・閉じる・書き出し、表示の設定、指で描く、作業データの読み込み、このアプリについて">メニュー</button>
     <select id="sDoc" title="開いているPDFの切り替え" hidden></select>
     <button id="bFit" title="ズームを戻す">全体</button>
   </div>
@@ -110,6 +110,10 @@
     </div>
     <div class="mrow"><span>状態</span>
       <button id="bState" class="mclose" title="作業内容の保存と、オフラインで使えるかを表示する">保存とオフライン</button>
+    </div>
+    <!-- 紹介ページは別タブで開く。ホーム画面から開いたときに同じ画面で開くと、戻るボタンがなくアプリに戻れない -->
+    <div class="mrow"><span>情報</span>
+      <a id="bAbout" class="btn mclose" href="https://bblab.org/1106" target="_blank" rel="noopener" title="紹介ページを開く（インターネットへの接続が必要です）">このアプリについて</a>
     </div>
   </div>
 </div>

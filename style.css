@@ -49,6 +49,12 @@ button.col.light.on::after { border: 2px solid #555; }
 .mrow { display: flex; align-items: center; gap: 6px; }
 .mrow span { width: 3.5em; font-size: 12px; color: #9a9aa0; }
 .mrow button, .mrow select { min-height: 40px; }
+/* ボタンと同じ見た目のリンク（メニューの「このアプリについて」） */
+a.btn {
+  display: inline-flex; align-items: center; min-height: 40px; padding: 0 10px;
+  color: #eee; background: #3a3a3e; border: 1px solid #4a4a50; border-radius: 6px;
+  text-decoration: none; -webkit-tap-highlight-color: transparent;
+}
 #sDoc { width: 11em; text-overflow: ellipsis; }   /* 幅を固定し、PDFの名前でツールバーの並びが変わらないようにする */
 #bPage { min-width: 92px; font-variant-numeric: tabular-nums; }
 #bUpdate { background: #0a66d8; border-color: #3d8cf0; }
