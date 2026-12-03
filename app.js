@@ -9,6 +9,7 @@ const stage = $('stage'), world = $('world'), overlay = $('overlay');
 const MAX_PX = 5e6;          // キャンバス1枚の画素数の上限（iPadのメモリ対策）
 const MAX_Z = 6;
 const WIDTHS = { s: 0.8, m: 1.6, l: 3.2 };
+const MK_SNAP = 5;           // 直線のマーカーを水平・垂直にそろえる角度の幅（度）
 const ERASER_PX = { s: 5, m: 10, l: 20 };   // 消しゴムの半径（画面上のピクセル。細・中・太で選ぶ。ズームしても見かけの大きさは同じ）
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const r2 = v => Math.round(v * 100) / 100;
@@ -16,12 +17,13 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 
 // 保存される状態。DOC_KEYS はPDFごと、PREF_KEYS はアプリ全体で1つ
 const DOC_KEYS = ['name', 'cur', 'mode', 'rtl', 'cover', 'margins', 'marginSize', 'annots'];
-const PREF_KEYS = ['tool', 'color', 'colors', 'widths', 'width', 'fingerDraw', 'shape', 'fillA', 'arrow', 'selMode'];
+const PREF_KEYS = ['tool', 'color', 'colors', 'widths', 'width', 'fingerDraw', 'shape', 'fillA', 'arrow', 'mkLine', 'selMode'];
 let S = {
   name: '', cur: 0, mode: 'spread', rtl: true, cover: true,
   margins: true, marginSize: 0.2,
   tool: 'pen', color: '#d00000', width: 'm', fingerDraw: false, shape: 'line', fillA: 0,   // fillA: 図形の塗りの濃さ。0 は塗りなし
   arrow: 0,                  // これから描く直線の矢印（項目の ar と同じ値）
+  mkLine: 0,                 // マーカーの引き方: 0 = 手書き、1 = 直線（始点から終点までドラッグ）
   selMode: 'rect',           // 選択の道具で何もないところをなぞったとき: rect = 長方形で囲む、lasso = 投げ縄
   colors: { pen: '#d00000', marker: '#d00000', shape: '#d00000' },   // 道具ごとに覚えている色。color はいま選んでいる道具の色
   widths: { pen: 'm', marker: 'm', shape: 'm', eraser: 'm' },         // 道具ごとに覚えている太さ（消しゴムは大きさ）。width はいま選んでいる道具の太さ
@@ -943,6 +945,7 @@ function startTool(e, isTouch) {
   if (S.tool === 'pen' || S.tool === 'marker') {
     const mk = S.tool === 'marker';
     g.stroke = { t: 's', id: uid(), c: S.color, w: WIDTHS[S.width] * (mk ? 6 : 1), a: mk ? 0.35 : 1, p: [r2(h.x), r2(h.y)] };
+    if (mk && S.mkLine) { g.line = true; g.stroke.l = 1; g.stroke.p.push(g.stroke.p[0], g.stroke.p[1]); }   // 直線のマーカー: 2点の折れ線
     queueOverlay();
   } else if (S.tool === 'shape') {
     const x = r2(h.x), y = r2(h.y);
@@ -1524,6 +1527,15 @@ function moveTool(e) {
     const [x, y] = pt(g, e);
     g.stroke.x1 = r2(x); g.stroke.y1 = r2(y);
     queueOverlay();
+  } else if (g.line) {
+    // 直線のマーカー。文字の行に沿って引きやすいよう、水平・垂直に近ければそろえる
+    const p = g.stroke.p;
+    let [x, y] = pt(g, e);
+    const a = Math.abs(Math.atan2(y - p[1], x - p[0])) * 180 / Math.PI;
+    if (Math.min(a, 180 - a) <= MK_SNAP) y = p[1];
+    else if (Math.abs(a - 90) <= MK_SNAP) x = p[0];
+    p[2] = r2(x); p[3] = r2(y);
+    queueOverlay();
   } else if (g.stroke) {
     const evs = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
     const p = g.stroke.p;
@@ -1553,8 +1565,9 @@ function onUp(e) {
     finishSelect();
   } else if (g.tool && e.pointerId === g.id) {
     const st = g.stroke;
-    // 図形は、ほとんど動かさずに離したら描かない
-    if (st && (st.t !== 'g' || Math.hypot(st.x1 - st.x0, st.y1 - st.y0) * g.k >= 3)) {
+    // 図形と直線のマーカーは、ほとんど動かさずに離したら描かない
+    const len = !st ? 0 : st.t === 'g' ? Math.hypot(st.x1 - st.x0, st.y1 - st.y0) : g.line ? Math.hypot(st.p[2] - st.p[0], st.p[3] - st.p[1]) : Infinity;
+    if (st && len * g.k >= 3) {
       const page = g.sh.page;
       pushUndo(page);
       (S.annots[page] = S.annots[page] || []).push(g.stroke);
@@ -1947,9 +1960,10 @@ function syncUI() {
   syncSelBar();
   $('sFillA').value = String(S.fillA);
   $('sArrow').value = String(S.arrow);
-  // 直線を選んでいる間は塗りの代わりに矢印の設定を出す（同じ幅なので並びは動かない）
-  const ln = S.tool === 'shape' && S.shape === 'line';
-  $('sFillA').hidden = ln; $('sArrow').hidden = !ln;
+  $('sMkLine').value = String(S.mkLine);
+  // 直線を選んでいる間は塗りの代わりに矢印の設定を、マーカーの間は引き方の設定を出す（同じ幅なので並びは動かない）
+  const ln = S.tool === 'shape' && S.shape === 'line', mk = S.tool === 'marker';
+  $('sFillA').hidden = ln || mk; $('sArrow').hidden = !ln; $('sMkLine').hidden = !mk;
   // 塗りありの間は、図形のボタンも塗った形で見せる
   document.querySelectorAll('[data-icon]').forEach(b => { b.textContent = b.dataset.icon[S.fillA ? 1 : 0]; });
   syncDocs();
@@ -2056,6 +2070,7 @@ $('bCopy').onclick = copySel;
 $('bLock').onclick = () => lockSel(true);
 $('bUnlock').onclick = () => lockSel(false);
 $('sArrow').onchange = e => setOpt(() => { S.arrow = +e.target.value; });
+$('sMkLine').onchange = e => setOpt(() => { S.mkLine = +e.target.value; });
 document.querySelectorAll('[data-scolor]').forEach(b => b.onclick = () => setSelAttr('c', b.dataset.scolor));
 document.querySelectorAll('[data-swidth]').forEach(b => b.onclick = () => setSelAttr('w', b.dataset.swidth));
 for (const [id, key] of [['sSelAlpha', 'a'], ['sSelFill', 'f'], ['sSelArrow', 'ar']]) $(id).onchange = e => { if (e.target.value !== '') setSelAttr(key, e.target.value); };

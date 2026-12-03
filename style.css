@@ -41,7 +41,7 @@ button.col::after {
 button.col.on { background: #eee; border-color: #fff; }
 button.col.light::after { border-color: #777; }             /* 白は背景に埋もれないよう濃い縁取りにする */
 button.col.light.on::after { border: 2px solid #555; }
-#sFillA, #sArrow { width: 7.5em; }                           /* 塗りと矢印は同じ場所で入れ替わる */
+#sFillA, #sArrow, #sMkLine { width: 7.5em; }                /* 塗り・矢印・マーカーの引き方は同じ場所で入れ替わる */
 #menu {
   position: absolute; z-index: 5; display: flex; flex-direction: column; gap: 8px;
   padding: 10px; border-radius: 10px; background: #1c1c1e; border: 1px solid #555; box-shadow: 0 6px 20px #0009;
